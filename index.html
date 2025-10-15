@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>パチンコ物理ゲーム (フルカスタム版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Helvetica Neue', 'Arial', 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'BIZ UDPGothic', Meiryo, sans-serif;
+            touch-action: none;
+        }
+        canvas {
+            background: linear-gradient(to bottom, #87CEEB 0%, #FFFFFF 100%);
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .control-panel {
+            background-color: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(10px);
+        }
+        /* スライダーのスタイル */
+        input[type=range] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            background: #d3d3d3;
+            outline: none;
+            opacity: 0.7;
+            transition: opacity .2s;
+            border-radius: 4px;
+        }
+        input[type=range]:hover {
+            opacity: 1;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            background: #3b82f6;
+            cursor: pointer;
+            border-radius: 50%;
+        }
+        input[type=range]::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            background: #3b82f6;
+            cursor: pointer;
+            border-radius: 50%;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-5xl mx-auto">
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-4">パチンコ物理シミュレーター</h1>
+        
+        <canvas id="gameCanvas" width="800" height="400" class="w-full"></canvas>
+
+        <div id="controls" class="control-panel grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 p-6 rounded-lg shadow-lg mt-4 border border-gray-200">
+            <!-- パラメータ設定 -->
+            <div>
+                <label for="force" class="block text-sm font-medium text-gray-700">引く力: <span id="forceValue" class="font-bold">500</span> N</label>
+                <input type="range" id="force" min="0" max="1000" value="500" class="w-full mt-1">
+            </div>
+            <div>
+                <label for="mass" class="block text-sm font-medium text-gray-700">玉の質量: <span id="massValue" class="font-bold">5.0</span> kg</label>
+                <input type="range" id="mass" min="0.1" max="10" value="5.0" step="0.1" class="w-full mt-1">
+            </div>
+             <div>
+                <label for="initialVelocity" class="block text-sm font-medium text-gray-700">追加の初速度: <span id="initialVelocityValue" class="font-bold">10</span> m/s</label>
+                <input type="range" id="initialVelocity" min="0" max="50" value="10" class="w-full mt-1">
+            </div>
+            <div>
+                <label for="angle" class="block text-sm font-medium text-gray-700">角度: <span id="angleValue" class="font-bold">45</span> °</label>
+                <input type="range" id="angle" min="0" max="90" value="45" class="w-full mt-1">
+            </div>
+            <div>
+                <label for="gravity" class="block text-sm font-medium text-gray-700">重力加速度: <span id="gravityValue" class="font-bold">9.8</span> m/s²</label>
+                <input type="range" id="gravity" min="1" max="25" value="9.8" step="0.1" class="w-full mt-1">
+            </div>
+            
+            <!-- 操作ボタン -->
+            <div class="lg:col-span-3 flex flex-col sm:flex-row items-center justify-center gap-4 mt-4">
+                <button id="launchButton" class="w-full sm:w-auto bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-full transition-transform transform hover:scale-105 shadow-md">
+                    発射！
+                </button>
+                <button id="resetButton" class="w-full sm:w-auto bg-gray-500 hover:bg-gray-600 text-white font-bold py-3 px-8 rounded-full transition-transform transform hover:scale-105 shadow-md">
+                    リセット
+                </button>
+            </div>
+            <div id="message" class="lg:col-span-3 text-center text-lg font-semibold text-gray-800 h-6"></div>
+        </div>
+    </div>
+
+    <script>
+        // DOM要素の取得
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const forceInput = document.getElementById('force');
+        const massInput = document.getElementById('mass');
+        const angleInput = document.getElementById('angle');
+        const initialVelocityInput = document.getElementById('initialVelocity');
+        const gravityInput = document.getElementById('gravity');
+
+        const forceValue = document.getElementById('forceValue');
+        const massValue = document.getElementById('massValue');
+        const angleValue = document.getElementById('angleValue');
+        const initialVelocityValue = document.getElementById('initialVelocityValue');
+        const gravityValue = document.getElementById('gravityValue');
+        
+        const launchButton = document.getElementById('launchButton');
+        const resetButton = document.getElementById('resetButton');
+        const messageEl = document.getElementById('message');
+
+        // --- ゲームの基本設定 ---
+        const PIXELS_PER_METER = 10;
+        let GRAVITY; 
+        const GROUND_HEIGHT = 30;
+
+        let ball, target, slingshot, isFlying, lastTime;
+
+        // --- オブジェクトの定義 ---
+        function createBall() {
+            return {
+                x: 50,
+                y: canvas.height - GROUND_HEIGHT - 15,
+                radius: 10,
+                mass: parseFloat(massInput.value),
+                vx: 0, 
+                vy: 0, 
+            };
+        }
+
+        function createTarget() {
+            const size = 20;
+            return {
+                x: canvas.width * (0.6 + Math.random() * 0.35),
+                y: canvas.height - GROUND_HEIGHT - size / 2,
+                width: size,
+                height: size,
+            };
+        }
+
+        function createSlingshot() {
+            return {
+                x: 50,
+                y: canvas.height - GROUND_HEIGHT - 15,
+                angle: parseFloat(angleInput.value) * (Math.PI / 180),
+                force: parseFloat(forceInput.value),
+                addedVelocity: parseFloat(initialVelocityInput.value),
+            };
+        }
+
+        // --- 描画関数 ---
+        function drawBall() {
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            const gradient = ctx.createRadialGradient(ball.x - 3, ball.y - 3, 1, ball.x, ball.y, ball.radius);
+            gradient.addColorStop(0, 'white');
+            gradient.addColorStop(1, '#555555');
+            ctx.fillStyle = gradient;
+            ctx.fill();
+            ctx.closePath();
+        }
+
+        function drawTarget() {
+            ctx.fillStyle = 'red';
+            ctx.fillRect(target.x - target.width / 2, target.y - target.height / 2, target.width, target.height);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(target.x - target.width / 4, target.y - target.height / 4, target.width / 2, target.height / 2);
+        }
+
+        function drawSlingshot() {
+             ctx.save();
+             ctx.translate(slingshot.x, canvas.height - GROUND_HEIGHT);
+             ctx.rotate(-slingshot.angle);
+             ctx.fillStyle = '#8B4513';
+             ctx.fillRect(-10, 0, 20, -30);
+             if (!isFlying) {
+                ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+                ctx.lineWidth = 2;
+                ctx.setLineDash([5, 5]);
+                ctx.beginPath();
+                ctx.moveTo(0, -15);
+                ctx.lineTo(80, -15);
+                ctx.stroke();
+                ctx.setLineDash([]);
+             }
+             ctx.restore();
+        }
+        
+        function drawGround() {
+            ctx.fillStyle = '#228B22';
+            ctx.fillRect(0, canvas.height - GROUND_HEIGHT, canvas.width, GROUND_HEIGHT);
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(0, canvas.height - GROUND_HEIGHT + 5, canvas.width, GROUND_HEIGHT);
+        }
+
+        // --- ゲームロジック ---
+        function init() {
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+            
+            isFlying = false;
+            lastTime = 0;
+            messageEl.textContent = "パラメータを調整して発射！";
+
+            slingshot = createSlingshot();
+            ball = createBall();
+            target = createTarget();
+
+            updateUI();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function launch() {
+            if (isFlying) return;
+            isFlying = true;
+            messageEl.textContent = "飛行中...";
+            
+            // 1. 「引く力」と「質量」から基本速度を計算
+            const workDistance = 1.0; 
+            const velocityFromForce = Math.sqrt(2 * slingshot.force * workDistance / ball.mass);
+            
+            // 2. 「追加の初速度」を加算
+            const totalVelocity_mps = velocityFromForce + slingshot.addedVelocity;
+            
+            // 3. 合計速度をピクセル単位に変換して発射
+            const totalVelocity_pxps = totalVelocity_mps * PIXELS_PER_METER;
+            ball.vx = totalVelocity_pxps * Math.cos(slingshot.angle);
+            ball.vy = -totalVelocity_pxps * Math.sin(slingshot.angle);
+        }
+
+        function reset() {
+            init();
+        }
+
+        function update(deltaTime) {
+            if (!isFlying) return;
+            
+            ball.vy += GRAVITY * deltaTime;
+            ball.x += ball.vx * deltaTime;
+            ball.y += ball.vy * deltaTime;
+            
+            const hit = ball.x > target.x - target.width / 2 &&
+                        ball.x < target.x + target.width / 2 &&
+                        ball.y > target.y - target.height / 2 &&
+                        ball.y < target.y + target.height / 2;
+
+            if (hit) {
+                isFlying = false;
+                messageEl.textContent = "命中！おめでとう！";
+            }
+            
+            if (isFlying && ball.y + ball.radius >= canvas.height - GROUND_HEIGHT) {
+                isFlying = false;
+                ball.y = canvas.height - GROUND_HEIGHT - ball.radius;
+                if(!hit) messageEl.textContent = "残念、地面に落ちた...";
+            }
+
+            if (isFlying && ball.x - ball.radius > canvas.width) {
+                 isFlying = false;
+                 if(!hit) messageEl.textContent = "画面外に飛んでいった...";
+            }
+        }
+        
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawGround();
+            drawTarget();
+            drawSlingshot();
+
+            if (!isFlying) {
+                ball.x = slingshot.x;
+                ball.y = slingshot.y;
+            }
+            drawBall();
+        }
+
+        function gameLoop(timestamp) {
+            if (!lastTime) lastTime = timestamp;
+            const deltaTime = (timestamp - lastTime) / 1000;
+            update(deltaTime);
+            draw();
+            lastTime = timestamp;
+            requestAnimationFrame(gameLoop);
+        }
+
+        function updateUI() {
+            forceValue.textContent = forceInput.value;
+            massValue.textContent = parseFloat(massInput.value).toFixed(1);
+            angleValue.textContent = angleInput.value;
+            initialVelocityValue.textContent = initialVelocityInput.value;
+            gravityValue.textContent = parseFloat(gravityInput.value).toFixed(1);
+
+            if (!isFlying) {
+                slingshot.angle = parseFloat(angleInput.value) * (Math.PI / 180);
+                slingshot.force = parseFloat(forceInput.value);
+                slingshot.addedVelocity = parseFloat(initialVelocityInput.value);
+                ball.mass = parseFloat(massInput.value);
+                GRAVITY = parseFloat(gravityInput.value) * PIXELS_PER_METER;
+            }
+        }
+
+        // --- イベントリスナー ---
+        forceInput.addEventListener('input', updateUI);
+        massInput.addEventListener('input', updateUI);
+        angleInput.addEventListener('input', updateUI);
+        initialVelocityInput.addEventListener('input', updateUI);
+        gravityInput.addEventListener('input', updateUI);
+        
+        launchButton.addEventListener('click', launch);
+        resetButton.addEventListener('click', reset);
+        window.addEventListener('resize', init);
+
+        // --- 初期化 ---
+        init();
+    </script>
+    <div class="text-center mt-4 text-gray-600 text-sm max-w-3xl mx-auto">
+        <p><strong>操作方法:</strong> 5つのスライダーを自由に調整して「発射！」ボタンを押してください。発射速度は「引く力」と「質量」から計算される基本速度に、「追加の初速度」が足されたものになります。</p>
+    </div>
+</body>
+</html>
+
